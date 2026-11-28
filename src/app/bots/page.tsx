@@ -1,23 +1,34 @@
 'use client'
+import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import Link from 'next/link'
-import { Play, RotateCcw, ChevronLeft, AlertTriangle, X, Search } from 'lucide-react'
+import { Play, ChevronLeft, AlertTriangle, X, Search } from 'lucide-react'
 import DemoModeNotice from '@/components/shared/DemoModeNotice'
 import { FREE_BOTS_COLLECTION, toBotDefinition } from '@/lib/free-bots'
 import { useTradingStore } from '@/stores/trading-store'
 
-type Tab = 'summary' | 'transactions' | 'journal'
-
 export default function FreeBotsPage() {
+  const router = useRouter()
   const setSelectedBot = useTradingStore((state) => state.setSelectedBot)
-  const [tab, setTab] = useState<Tab>('summary')
-  const [running, setRunning] = useState(false)
   const [rightPanelOpen, setRightPanelOpen] = useState(true)
   const [showDisclaimer, setShowDisclaimer] = useState(true)
   const [search, setSearch] = useState('')
   const [loadedBot, setLoadedBot] = useState<string | null>(null)
 
   const filtered = FREE_BOTS_COLLECTION.filter((bot) => bot.name.toLowerCase().includes(search.toLowerCase()))
+  const selectedBot = FREE_BOTS_COLLECTION.find((bot) => bot.name === loadedBot)
+
+  const openSelectedBot = () => {
+    if (!selectedBot) return
+
+    setSelectedBot(toBotDefinition(selectedBot))
+    const botQuery = encodeURIComponent(selectedBot.name)
+    if (selectedBot.name === 'Texas Even Bot') {
+      router.push(`/dashboard/bot-builder?view=quick&bot=${botQuery}`)
+    } else {
+      router.push(`/dashboard/auto-trader?bot=${botQuery}`)
+    }
+  }
 
 return (
     <div className="flex h-[calc(100vh-96px)] bg-[#0A0E1A] overflow-hidden relative">
@@ -55,7 +66,7 @@ return (
               <div
                 key={bot.id}
                 className={`flex flex-col rounded-lg overflow-hidden border transition-all ${
-                loadedBot === bot.name
+              loadedBot === bot.name
                     ? 'border-primary shadow-[0_0_12px_rgba(0,230,118,0.3)]'
                     : 'border-[#1E2A40] hover:border-primary/50'
                 }`}
@@ -64,7 +75,7 @@ return (
                 <div className="px-3 pt-3 pb-1">
                   <button
                     type="button"
-                    onClick={() => { setLoadedBot(bot.name); setRunning(false) }}
+                    onClick={() => setLoadedBot(bot.name)}
                     className="text-left text-[#8899AA] text-xs font-medium leading-snug line-clamp-2 min-h-[32px] hover:text-white"
                   >
                     {bot.name}
@@ -105,61 +116,35 @@ return (
       {/* Right panel */}
       {rightPanelOpen && (
         <div className="w-72 border-l border-[#1E2A40] bg-[#121829] flex flex-col shrink-0">
-          <div className="flex items-center gap-3 px-4 py-3 border-b border-[#1E2A40]">
+          <div className="border-b border-[#1E2A40] p-4">
+            <p className="text-sm font-bold text-white">{selectedBot?.name ?? 'Select a bot'}</p>
+            <p className="mt-1 text-xs text-[#8899AA]">
+              {selectedBot ? `${selectedBot.marketLabel} · $${selectedBot.stake} base stake` : 'Choose a bot to see its launch details.'}
+            </p>
             <button
-              onClick={() => { if (loadedBot) setRunning(!running) }}
-              className={`flex items-center gap-2 px-5 py-2 rounded font-semibold text-sm transition-all ${
-                running ? 'bg-danger hover:bg-danger/90 text-white' : 'bg-primary hover:bg-primary/90 text-black'
-              } ${!loadedBot ? 'opacity-50 cursor-not-allowed' : ''}`}
+              type="button"
+              onClick={openSelectedBot}
+              disabled={!selectedBot}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2.5 text-sm font-bold text-black transition-all hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Play className="w-4 h-4" style={{ fill: running ? 'white' : 'black' }} />
-              {running ? 'Stop Preview' : 'Run Preview'}
+              <Play className="h-4 w-4" />
+              {selectedBot?.name === 'Texas Even Bot' ? 'Configure & Run' : 'Run Selected Bot'}
             </button>
-            <span className="text-xs">
-              {running
-                ? <span className="flex items-center gap-1 text-primary font-medium"><span className="w-2 h-2 rounded-full bg-primary animate-pulse inline-block" />Preview is running</span>
-                : <span className="text-[#8899AA]">Preview is not running</span>}
-            </span>
           </div>
 
-          <div className="flex border-b border-[#1E2A40]">
-            {(['summary', 'transactions', 'journal'] as Tab[]).map((t) => (
-              <button key={t} onClick={() => setTab(t)}
-                className={`flex-1 py-2.5 text-xs font-medium capitalize transition-all border-b-2 ${tab === t ? 'border-primary text-primary' : 'border-transparent text-[#8899AA] hover:text-white'}`}>
-                {t}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-auto flex flex-col">
-            {tab === 'summary' && (
-              <>
-                <div className="flex-1 flex items-center justify-center p-6 text-center">
-                  {running
-                    ? <div><div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" /><p className="text-[#8899AA] text-sm">Preview is running; no trades are placed.</p></div>
-                    : <p className="text-[#8899AA] text-sm leading-relaxed">{loadedBot ? <><strong className="text-white">{loadedBot}</strong> is selected for preview.</> : 'Select a bot to preview it.'}<br />Preview mode does not place trades. Use the bot&apos;s launch button to configure its strategy.</p>
-                  }
+          <div className="flex-1 overflow-auto p-4">
+            {selectedBot ? (
+              <div className="space-y-3">
+                <p className="text-xs leading-relaxed text-slate-300">{selectedBot.ruleDescription}</p>
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs leading-relaxed text-warning">
+                  This catalog page does not place trades. Launch the bot to open its Deriv runner; use a demo account while testing.
                 </div>
-                <div className="border-t border-[#1E2A40] p-4">
-                  <div className="flex justify-end mb-2"><button className="text-xs text-primary hover:underline">What&apos;s this?</button></div>
-                  <div className="grid grid-cols-3 gap-3 text-center mb-3">
-                    {[['Total stake','0.00'],['Total payout','0.00'],['No. of runs','0']].map(([l,v]) => (
-                      <div key={l}><div className="text-xs text-[#8899AA]">{l}</div><div className="text-sm font-semibold text-white">{v}</div></div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    {[['Contracts lost','0'],['Contracts won','0'],['Profit/loss','0.00']].map(([l,v]) => (
-                      <div key={l}><div className="text-xs text-[#8899AA]">{l}</div><div className="text-sm font-semibold text-white">{v}</div></div>
-                    ))}
-                  </div>
-                  <button className="w-full mt-4 py-2 border border-[#1E2A40] rounded text-sm text-[#8899AA] hover:bg-white/5 flex items-center justify-center gap-1 transition-all">
-                    <RotateCcw className="w-3.5 h-3.5" />Reset
-                  </button>
-                </div>
-              </>
+              </div>
+            ) : (
+              <p className="text-center text-xs leading-relaxed text-[#8899AA]">
+                Select a bot, then open its Deriv runner to start execution.
+              </p>
             )}
-            {tab === 'transactions' && <div className="flex-1 flex items-center justify-center p-6 text-center"><p className="text-[#8899AA] text-sm">No transactions yet.</p></div>}
-            {tab === 'journal' && <div className="flex-1 flex items-center justify-center p-6 text-center"><p className="text-[#8899AA] text-sm">Journal is empty.</p></div>}
           </div>
         </div>
       )}
