@@ -9,6 +9,7 @@ import {
 import { InfinityAlgo, InfinityAlgoConfig, InfinityAlgoState } from '@/lib/bots/infinity-algo'
 import { TexasEven, TexasEvenConfig, TexasEvenState } from '@/lib/bots/texas-even'
 import { FreeBotStrategy, FreeBotStrategyConfig } from '@/lib/bots/free-bot-strategy'
+import { ImportedBotConfig, ImportedBotStrategy } from '@/lib/bots/imported-bot'
 
 type JournalType = 'info' | 'success' | 'warning'
 
@@ -255,6 +256,9 @@ export class GoldmineM1Runner<TStrategy extends {
     for (const [key, runner] of freeBotRunnerRegistry) {
       if (Object.is(runner, this)) freeBotRunnerRegistry.delete(key)
     }
+    for (const [key, runner] of importedBotRunnerRegistry) {
+      if (Object.is(runner, this)) importedBotRunnerRegistry.delete(key)
+    }
   }
 
   private attachConnectionCloseObserver(): void {
@@ -458,6 +462,7 @@ const runnerRegistry = new Map<string, GoldmineM1Runner<any>>()
 const infinityRunnerRegistry = new Map<string, InfinityAlgoRunner>()
 const texasEvenRunnerRegistry = new Map<string, TexasEvenRunner>()
 const freeBotRunnerRegistry = new Map<string, GoldmineM1Runner<FreeBotStrategy>>()
+const importedBotRunnerRegistry = new Map<string, GoldmineM1Runner<ImportedBotStrategy>>()
 let accountTransitionPending = false
 
 function getRegisteredRunners(): GoldmineM1Runner<any>[] {
@@ -466,6 +471,7 @@ function getRegisteredRunners(): GoldmineM1Runner<any>[] {
     ...infinityRunnerRegistry.values(),
     ...texasEvenRunnerRegistry.values(),
     ...freeBotRunnerRegistry.values(),
+    ...importedBotRunnerRegistry.values(),
   ]
 }
 
@@ -651,6 +657,44 @@ export function getFreeBotRunner(options: FreeBotRunnerOptions): GoldmineM1Runne
     onSettlement: options.onSettlement,
   })
   freeBotRunnerRegistry.set(key, runner)
+  return runner
+}
+
+export interface ImportedBotRunnerOptions {
+  token: string
+  accountId: string
+  currency: string
+  config: ImportedBotConfig
+  strategyName: string
+  connection?: GoldmineDerivConnection
+  onSettlement?: (settlement: GoldmineM1Settlement) => void
+}
+
+export function getImportedBotRunner(options: ImportedBotRunnerOptions): GoldmineM1Runner<ImportedBotStrategy> {
+  assertAccountTransitionIdle()
+  const existingRunner = importedBotRunnerRegistry.get(options.accountId)
+  assertNoConflictingRunner(options.accountId, existingRunner)
+
+  if (existingRunner && !existingRunner.getState().stopped) {
+    existingRunner.updateCredentials(options.token, options.currency)
+    if (options.onSettlement) existingRunner.setAccountSettlementHandler(options.onSettlement)
+    return existingRunner
+  }
+
+  existingRunner?.dispose()
+  const runner = new GoldmineM1Runner<ImportedBotStrategy>({
+    token: options.token,
+    accountId: options.accountId,
+    currency: options.currency,
+    config: options.config,
+    strategyName: options.strategyName,
+    strategyFactory: (config) => new ImportedBotStrategy(config),
+    maxConsecutiveOrderErrors: 5,
+    enforceBalance: true,
+    connection: options.connection,
+    onSettlement: options.onSettlement,
+  })
+  importedBotRunnerRegistry.set(options.accountId, runner)
   return runner
 }
 

@@ -13,9 +13,11 @@ import { useTradingStore, BotDefinition, GOLDMINE_M1_BOT, INFINITY_ALGO_BOT, TEX
 import { GoldmineM1State } from '@/lib/bots/goldmine-m1'
 import { InfinityAlgoState } from '@/lib/bots/infinity-algo'
 import { FreeBotStrategyState } from '@/lib/bots/free-bot-strategy'
+import { ImportedBotState } from '@/lib/bots/imported-bot'
 import { calculateWorstCaseExposure, TexasEvenConfig, TexasEvenState } from '@/lib/bots/texas-even'
-import { getFreeBotRunner, getGoldmineM1Runner, getInfinityAlgoRunner, getTexasEvenRunner, GoldmineM1Runner, InfinityAlgoRunner, TexasEvenRunner } from '@/lib/bots/goldmine-m1-runner'
+import { getFreeBotRunner, getGoldmineM1Runner, getImportedBotRunner, getInfinityAlgoRunner, getTexasEvenRunner, GoldmineM1Runner, InfinityAlgoRunner, TexasEvenRunner } from '@/lib/bots/goldmine-m1-runner'
 import { FREE_BOTS_COLLECTION, getFreeBotByName, isCatalogFreeBotId, toBotDefinition } from '@/lib/free-bots'
+import { parseBotFile } from '@/lib/bot-import'
 
 type View = 'home' | 'builder' | 'quick'
 
@@ -55,6 +57,7 @@ function BotBuilderContent() {
   const [goldmineState, setGoldmineState] = useState<GoldmineM1State | null>(null)
   const [infinityState, setInfinityState] = useState<InfinityAlgoState | null>(null)
   const [freeBotState, setFreeBotState] = useState<FreeBotStrategyState | null>(null)
+  const [importedBotState, setImportedBotState] = useState<ImportedBotState | null>(null)
   const [texasState, setTexasState] = useState<TexasEvenState | null>(null)
   const [entryDigit, setEntryDigit] = useState<number | null>(null)
   const [texasConfig, setTexasConfig] = useState<Omit<TexasEvenConfig, 'entryDigit'>>({
@@ -96,6 +99,7 @@ function BotBuilderContent() {
   const texasWorstCaseExposure = calculateWorstCaseExposure(texasConfig)
   const texasRiskKey = JSON.stringify({ loginid, entryDigit, ...texasConfig, exposure: texasWorstCaseExposure })
   const isCatalogBot = Boolean(selectedBot && isCatalogFreeBotId(selectedBot.id))
+  const isImportedBot = Boolean(selectedBot?.id.startsWith('upload-'))
 
   const handleRunToggle = () => {
     if (running) {
@@ -288,6 +292,71 @@ function BotBuilderContent() {
       }
     }
 
+    if (isImportedBot && selectedBot) {
+      if (!isConnected || !token || !loginid) {
+        addJournalEntry(`Connect and authorize a Deriv account before running ${selectedBot.name}.`, 'warning')
+        setActiveReportTab('journal')
+        setRunning(false)
+        return
+      }
+
+      let runner: GoldmineM1Runner<any>
+      try {
+        const contractType = selectedBot.contractType === 'OVER' ? 'DIGITOVER'
+          : selectedBot.contractType === 'UNDER' ? 'DIGITUNDER'
+            : selectedBot.contractType === 'EVEN' ? 'DIGITEVEN'
+              : selectedBot.contractType === 'ODD' ? 'DIGITODD'
+                : selectedBot.contractType
+        runner = getImportedBotRunner({
+          token,
+          accountId: loginid,
+          currency,
+          strategyName: selectedBot.name,
+          config: {
+            id: selectedBot.id,
+            symbol: selectedBot.market,
+            contractType,
+            initialStake: selectedBot.stake,
+            durationTicks: Number.parseInt(selectedBot.duration, 10) || 1,
+            barrier: selectedBot.barrier,
+            stopLoss: selectedBot.stopLoss,
+            takeProfit: selectedBot.takeProfit,
+          },
+          onSettlement: ({ stake, payout, profit, won }) => {
+            if (useTradingStore.getState().loginid === loginid) recordTradeResult(stake, payout, won, profit)
+          },
+        })
+      } catch (error) {
+        addJournalEntry(error instanceof Error ? error.message : `Could not start ${selectedBot.name}.`, 'warning')
+        setActiveReportTab('journal')
+        setRunning(false)
+        return
+      }
+
+      const unsubscribeCallbacks = runner.subscribe({
+        onState: (state: ImportedBotState) => {
+          if (useTradingStore.getState().loginid !== loginid) return
+          setImportedBotState(state)
+          if (state.stopped) setRunning(false)
+        },
+        onLog: addJournalEntry,
+        onError: (error: Error) => {
+          addJournalEntry(error.message, 'warning')
+          setActiveReportTab('journal')
+          setRunning(false)
+        },
+      })
+      void runner.start().catch(() => {
+        setActiveReportTab('journal')
+        setRunning(false)
+      })
+
+      return () => {
+        unsubscribeCallbacks()
+        runner.stop()
+      }
+    }
+
     const marketSymbol = quickMarket || '1HZ10V'
     addJournalEntry(`Started bot execution on ${marketSymbol}`, 'info')
 
@@ -340,25 +409,28 @@ function BotBuilderContent() {
       unsub()
       addJournalEntry(`Stopped bot execution`, 'warning')
     }
-  }, [running, selectedBot, quickMarket, quickType, quickContract, quickDuration, quickStake, isConnected, token, loginid, currency, isVirtual, entryDigit, texasConfig, texasRiskKey, confirmedTexasRiskKey, recordTradeResult, addJournalEntry])
+  }, [running, selectedBot, isImportedBot, quickMarket, quickType, quickContract, quickDuration, quickStake, isConnected, token, loginid, currency, isVirtual, entryDigit, texasConfig, texasRiskKey, confirmedTexasRiskKey, recordTradeResult, addJournalEntry])
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = ''
     const reader = new FileReader()
     reader.onload = () => {
-      setSelectedBot({
-        id: `upload-${Date.now()}`,
-        name: file.name.replace(/\.[^/.]+$/, ''),
-        market: '1HZ10V',
-        strategy: 'Over/Under',
-        contractType: 'OVER',
-        tradeType: 'Over/Under',
-        stake: 0.5,
-        duration: '1 tick',
-      })
-      setView('builder')
-      addJournalEntry(`Loaded bot definition from ${file.name}`, 'success')
+      try {
+        const bot = parseBotFile(String(reader.result ?? ''), file.name)
+        setSelectedBot(bot)
+        setImportedBotState(null)
+        setView('quick')
+        addJournalEntry(`Imported ${bot.name}: ${bot.market}, ${bot.contractType}, $${bot.stake} stake, ${bot.duration}. Blockly entry rules are not executed.`, 'success')
+      } catch (error) {
+        addJournalEntry(error instanceof Error ? error.message : `Could not import ${file.name}.`, 'warning')
+        setActiveReportTab('journal')
+      }
+    }
+    reader.onerror = () => {
+      addJournalEntry(`Could not read ${file.name}.`, 'warning')
+      setActiveReportTab('journal')
     }
     reader.readAsText(file)
   }
@@ -621,6 +693,24 @@ function BotBuilderContent() {
                     <p className="text-[10px] leading-relaxed text-amber-200">Results are not guaranteed. Stop-loss limits can be exceeded by an open contract.</p>
                     {(!isConnected || !token) && <p className="text-amber-300">Connect a Deriv account to run this bot.</p>}
                   </div>
+                ) : isImportedBot && selectedBot ? (
+                  <div className="space-y-3 text-xs">
+                    <p className="leading-relaxed text-slate-300">{selectedBot.description}</p>
+                    <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1e2a40] bg-[#0d1424] p-3">
+                      <div><span className="block text-slate-500">Market</span><span className="font-mono text-white">{selectedBot.market}</span></div>
+                      <div><span className="block text-slate-500">Contract</span><span className="font-mono text-white">{selectedBot.contractType}{selectedBot.barrier === undefined ? '' : ` · Barrier ${selectedBot.barrier}`}</span></div>
+                      <div><span className="block text-slate-500">Stake</span><span className="font-mono text-white">${selectedBot.stake.toFixed(2)} {currency}</span></div>
+                      <div><span className="block text-slate-500">Duration</span><span className="font-mono text-white">{selectedBot.duration}</span></div>
+                      <div className="col-span-2 border-t border-[#1e2a40] pt-2 text-slate-300">
+                        Trades {importedBotState?.tradesPlaced ?? 0}/50 · Wins {importedBotState?.wins ?? 0} · Losses {importedBotState?.losses ?? 0} · P/L {currency} {(importedBotState?.totalProfit ?? 0).toFixed(2)}
+                      </div>
+                      {importedBotState?.stopped && <div className="col-span-2 text-amber-300">Stopped: {importedBotState.stopped}</div>}
+                    </div>
+                    <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[10px] leading-relaxed text-amber-100">
+                      Template mode places the imported contract every three ticks with $15 stop-loss, $30 take-profit, and 50-trade limits. It does not interpret custom Blockly entry rules. Losses are possible.
+                    </p>
+                    {(!isConnected || !token || !loginid) && <p className="text-amber-300">Connect a Deriv account to run this bot.</p>}
+                  </div>
                 ) : (
                   <>
                     <div>
@@ -682,7 +772,7 @@ function BotBuilderContent() {
                 <button
                   type="button"
                   onClick={handleRunToggle}
-                  disabled={((selectedBot?.id === GOLDMINE_M1_BOT.id || selectedBot?.id === INFINITY_ALGO_BOT.id || selectedBot?.id === TEXAS_EVEN_BOT.id || isCatalogBot) && (!isConnected || !token)) || (selectedBot?.id === TEXAS_EVEN_BOT.id && entryDigit === null && !running)}
+                  disabled={((selectedBot?.id === GOLDMINE_M1_BOT.id || selectedBot?.id === INFINITY_ALGO_BOT.id || selectedBot?.id === TEXAS_EVEN_BOT.id || isCatalogBot || isImportedBot) && (!isConnected || !token || !loginid)) || (selectedBot?.id === TEXAS_EVEN_BOT.id && entryDigit === null && !running)}
                   className={`w-full py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all ${
                     running ? 'bg-danger text-white' : 'gradient-ranger text-black shadow-glow-sm'
                   } disabled:cursor-not-allowed disabled:opacity-50`}
@@ -713,7 +803,7 @@ function BotBuilderContent() {
             <button
               type="button"
               onClick={handleRunToggle}
-              disabled={((selectedBot?.id === GOLDMINE_M1_BOT.id || selectedBot?.id === INFINITY_ALGO_BOT.id || selectedBot?.id === TEXAS_EVEN_BOT.id || isCatalogBot) && (!isConnected || !token)) || (selectedBot?.id === TEXAS_EVEN_BOT.id && entryDigit === null && !running)}
+              disabled={((selectedBot?.id === GOLDMINE_M1_BOT.id || selectedBot?.id === INFINITY_ALGO_BOT.id || selectedBot?.id === TEXAS_EVEN_BOT.id || isCatalogBot || isImportedBot) && (!isConnected || !token || !loginid)) || (selectedBot?.id === TEXAS_EVEN_BOT.id && entryDigit === null && !running)}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all ${
                 running ? 'bg-danger text-white' : 'gradient-ranger text-black'
               } disabled:cursor-not-allowed disabled:opacity-50`}

@@ -13,6 +13,7 @@ import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { DASHBOARD_COPY, getDashboardLocale, getGreetingKey } from '@/lib/dashboard-i18n'
+import { parseBotFile } from '@/lib/bot-import'
 
 const PNL_HISTORY = [
   { day: 'Mon', pnl: 45 },
@@ -43,6 +44,7 @@ export default function DashboardOverview() {
 
   const [quoteIndex, setQuoteIndex] = useState(0)
   const [hour, setHour] = useState(new Date().getHours())
+  const [uploadError, setUploadError] = useState<string | null>(null)
 
   useEffect(() => {
     try {
@@ -66,21 +68,18 @@ export default function DashboardOverview() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = ''
+    setUploadError(null)
     const reader = new FileReader()
     reader.onload = () => {
-      setSelectedBot({
-        id: `upload-${Date.now()}`,
-        name: file.name.replace(/\.[^/.]+$/, ''),
-        market: '1HZ10V',
-        strategy: 'Over/Under',
-        contractType: 'OVER',
-        tradeType: 'Over/Under',
-        stake: 0.5,
-        duration: '1 tick',
-        description: 'Uploaded bot configuration',
-      })
-      router.push('/dashboard/bot-builder?view=builder&loaded=upload')
+      try {
+        setSelectedBot(parseBotFile(String(reader.result ?? ''), file.name))
+        router.push('/dashboard/bot-builder?view=quick&loaded=upload')
+      } catch (error) {
+        setUploadError(error instanceof Error ? error.message : `Could not import ${file.name}.`)
+      }
     }
+    reader.onerror = () => setUploadError(`Could not read ${file.name}.`)
     reader.readAsText(file)
   }
 
@@ -155,6 +154,11 @@ export default function DashboardOverview() {
         className="hidden"
         onChange={handleFileUpload}
       />
+      {uploadError && (
+        <div role="alert" className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-200">
+          {uploadError}
+        </div>
+      )}
 
       {/* Greeting & Quick Summary */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -68,10 +68,12 @@ function AutoTraderContent() {
   const [freeBotState, setFreeBotState] = useState<FreeBotStrategyState | null>(null)
   const [journalLogs, setJournalLogs] = useState<Array<{ time: string; text: string; type?: 'info' | 'success' | 'warning' }>>([])
   const [activeTab, setActiveTab] = useState<ReportTab>('summary')
+  const [runError, setRunError] = useState<string | null>(null)
 
   useEffect(() => {
     const bot = getFreeBotByName(searchParams.get('bot'))
     if (!bot) return
+    setRunError(null)
     setActiveBot(toAutoTraderBot(bot))
     setSelectedBot(toBotDefinition(bot))
     setGoldmineState(null)
@@ -97,7 +99,10 @@ function AutoTraderContent() {
     }
     if (!isGoldmine && !isInfinity && !isCatalogBot) return
     if (!isConnected || !token || !loginid) {
-      addJournalEntry(`Connect a Deriv account before running ${activeBot.name}.`, 'warning')
+      const message = `Connect and authorize a Deriv account before running ${activeBot.name}.`
+      setRunError(message)
+      setActiveTab('journal')
+      addJournalEntry(message, 'warning')
       setRunning(false)
       return
     }
@@ -141,7 +146,10 @@ function AutoTraderContent() {
         })
       }
     } catch (error) {
-      addJournalEntry(error instanceof Error ? error.message : `Could not start ${activeBot.name}.`, 'warning')
+      const message = error instanceof Error ? error.message : `Could not start ${activeBot.name}.`
+      addJournalEntry(message, 'warning')
+      setRunError(message)
+      setActiveTab('journal')
       setRunning(false)
       return
     }
@@ -159,10 +167,16 @@ function AutoTraderContent() {
       onLog: addJournalEntry,
       onError: (error: Error) => {
         addJournalEntry(error.message, 'warning')
+        setRunError(error.message)
+        setActiveTab('journal')
         setRunning(false)
       },
     })
-    void runner.start().catch(() => setRunning(false))
+    void runner.start().catch((error: unknown) => {
+      setRunError(error instanceof Error ? error.message : `Could not start ${activeBot.name}.`)
+      setActiveTab('journal')
+      setRunning(false)
+    })
 
     return () => {
       unsubscribeCallbacks()
@@ -191,6 +205,12 @@ function AutoTraderContent() {
         </div>
       </div>
 
+      {runError && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-200">
+          {runError}
+        </div>
+      )}
+
       <div className="grid lg:grid-cols-12 gap-6">
         {/* Left: Bot Config & Risk Limits */}
         <Card className="lg:col-span-4 p-5 bg-[#0d1424] border-[#1e2a40] space-y-4">
@@ -210,6 +230,7 @@ function AutoTraderContent() {
                 if (found) {
                   setActiveBot(toAutoTraderBot(found))
                   setSelectedBot(toBotDefinition(found))
+                  setRunError(null)
                   setGoldmineState(null)
                   setInfinityState(null)
                   setFreeBotState(null)
@@ -327,9 +348,10 @@ function AutoTraderContent() {
                   router.push(`/dashboard/bot-builder?view=quick&bot=${encodeURIComponent(activeBot.name)}`)
                   return
                 }
+                setRunError(null)
                 setRunning(!running)
               }}
-              disabled={(activeBot.id === 'goldmine-m1' || activeBot.id === 'infinity-algo' || isCatalogFreeBotId(activeBot.id)) && (!isConnected || !token)}
+              disabled={(activeBot.id === 'goldmine-m1' || activeBot.id === 'infinity-algo' || isCatalogFreeBotId(activeBot.id)) && (!isConnected || !token || !loginid)}
               className={`w-full py-3.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 transition-all ${
                 running
                   ? 'bg-danger text-white hover:opacity-95'

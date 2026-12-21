@@ -1,17 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { Gift, Bot, Play, Wrench, Search, Zap, Check, ArrowRight } from 'lucide-react'
+import { Gift, Lock, Search } from 'lucide-react'
 import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
-import Button from '@/components/ui/Button'
-import { FREE_BOTS_COLLECTION, FreeBotItem, toBotDefinition } from '@/lib/free-bots'
-import { useTradingStore } from '@/stores/trading-store'
+import { FREE_BOTS_COLLECTION } from '@/lib/free-bots'
 
 export default function FreeBotsPage() {
-  const router = useRouter()
-  const { setSelectedBot } = useTradingStore()
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'digits' | 'volatility' | 'scalpers'>('all')
 
@@ -24,19 +19,6 @@ export default function FreeBotsPage() {
     return matchesCat && matchesSearch
   })
 
-  const handleOpenBot = (bot: FreeBotItem, target: 'builder' | 'auto') => {
-    setSelectedBot(toBotDefinition(bot))
-    if (target === 'auto') {
-      if (bot.id === 'texas-even') {
-        router.push(`/dashboard/bot-builder?view=quick&bot=${encodeURIComponent(bot.name)}`)
-        return
-      }
-      router.push(`/dashboard/auto-trader?bot=${encodeURIComponent(bot.name)}`)
-    } else {
-      router.push(`/dashboard/bot-builder?view=quick&bot=${encodeURIComponent(bot.name)}`)
-    }
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -47,7 +29,7 @@ export default function FreeBotsPage() {
             Free Bots Library
           </h1>
           <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
-            Pre-configured algorithmic strategies ready for instant deployment in Bot Builder or Auto Trader
+          Premium strategies are locked. Pay $100 to access a bot.
           </p>
         </div>
 
@@ -90,7 +72,7 @@ export default function FreeBotsPage() {
         {filteredBots.map((bot) => (
           <Card
             key={bot.id}
-            className="p-5 bg-[#0d1424] border-[#1e2a40] hover:border-primary/40 flex flex-col justify-between transition-all"
+            className="relative overflow-hidden p-5 bg-[#0d1424] border-[#1e2a40] flex flex-col justify-between"
           >
             <div>
               <div className="flex items-start justify-between gap-2 mb-2">
@@ -126,24 +108,15 @@ export default function FreeBotsPage() {
               </div>
             </div>
 
-            {/* Launch Actions */}
-            <div className="pt-3 border-t border-[#1e2a40] grid grid-cols-2 gap-2">
+            <div className="pt-3 border-t border-[#1e2a40]">
               <button
                 type="button"
-                onClick={() => handleOpenBot(bot, 'builder')}
-                className="py-2 px-3 rounded-xl bg-surface border border-border hover:bg-white/5 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors"
+                disabled
+                aria-label={`Pay $100 to access ${bot.name}`}
+                className="w-full cursor-not-allowed rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2.5 text-xs font-bold text-amber-300 opacity-90"
               >
-                <Wrench className="w-3.5 h-3.5 text-teal-400" />
-                Open in Builder
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleOpenBot(bot, 'auto')}
-                className="py-2 px-3 rounded-xl bg-primary text-black font-bold text-xs flex items-center justify-center gap-1.5 hover:opacity-90 transition-all shadow-glow-sm"
-              >
-                <Play className="w-3.5 h-3.5" />
-                Run Bot
+                <Lock className="mr-1.5 inline h-3.5 w-3.5" />
+                Pay $100 to access bot
               </button>
             </div>
           </Card>
